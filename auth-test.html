@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>行迹账户流程测试</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 28rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+    label { display: block; margin: 0.75rem 0 0.25rem; font-size: 0.9rem; }
+    input { width: 100%; box-sizing: border-box; padding: 0.6rem 0.7rem; font-size: 1rem; }
+    button { margin: 0.5rem 0.5rem 0 0; padding: 0.55rem 0.9rem; font-size: 0.95rem; }
+    #status { margin-top: 1.25rem; white-space: pre-wrap; background: #f4f4f5; padding: 0.8rem; min-height: 6rem; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <h1>行迹账户流程测试</h1>
+  <p>仅用于验证注册、登录和重置密码。请勿在此填写真实个人账户。</p>
+  <label for="email">邮箱</label>
+  <input id="email" name="email" type="email" autocomplete="username" />
+  <label for="name">昵称（可选）</label>
+  <input id="name" name="name" type="text" autocomplete="nickname" value="流程测试" />
+  <label for="password">密码</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" />
+  <label for="confirm">确认密码（注册时）</label>
+  <input id="confirm" name="confirm" type="password" autocomplete="new-password" />
+  <div>
+    <button type="button" id="btn-signup">注册</button>
+    <button type="button" id="btn-signin">登录</button>
+    <button type="button" id="btn-signout">退出</button>
+    <button type="button" id="btn-reset">发送重置邮件</button>
+  </div>
+  <div id="status">准备就绪。</div>
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
+
+    const SUPABASE_URL = "https://fnnuqrcnlnvejqsiscba.supabase.co";
+    const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ycnpiEvY0aBUF1CiYf7Bug_lgvRVr0I";
+    const PASSWORD_RESET_REDIRECT = "https://fivecoats.github.io/xingji-reset/";
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    const resetClient = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        flowType: "implicit",
+      },
+    });
+
+    const statusEl = document.getElementById("status");
+    const log = (line) => {
+      const time = new Date().toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+      statusEl.textContent = `${statusEl.textContent}\n[${time}] ${line}`.replace(/^准备就绪。\n/, "");
+    };
+
+    const normalizeEmail = (raw) => String(raw || "").trim().toLowerCase();
+    const emailVal = () => normalizeEmail(document.getElementById("email").value);
+    const passwordVal = () => document.getElementById("password").value || "";
+    const confirmVal = () => document.getElementById("confirm").value || "";
+    const nameVal = () => (document.getElementById("name").value || "").trim().slice(0, 20);
+
+    const sessionSummary = (session) => {
+      if (!session) return "无会话";
+      const email = session.user?.email || "";
+      const id = session.user?.id || "";
+      return `已登录 ${email}（用户 ${id.slice(0, 8)}…）`;
+    };
+
+    document.getElementById("btn-signup").addEventListener("click", async () => {
+      try {
+        const email = emailVal();
+        const password = passwordVal();
+        const confirm = confirmVal();
+        const display = nameVal();
+        if (!email) throw new Error("请填写有效的邮箱地址。");
+        if (password.length < 8) throw new Error("密码至少需要 8 个字符。");
+        if (confirm && confirm !== password) throw new Error("两次密码不一致。");
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: display ? { name: display } : {} },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          log("注册已提交，但尚未自动登录。可能需要邮箱确认。");
+          return;
+        }
+        log("注册成功，" + sessionSummary(data.session));
+      } catch (err) {
+        log("注册失败：" + (err.message || String(err)));
+      }
+    });
+
+    document.getElementById("btn-signin").addEventListener("click", async () => {
+      try {
+        const email = emailVal();
+        const password = passwordVal();
+        if (!email) throw new Error("请填写有效的邮箱地址。");
+        if (!password) throw new Error("请填写密码。");
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        if (!data.session) throw new Error("登录未完成，请稍后再试。");
+        log("登录成功，" + sessionSummary(data.session));
+      } catch (err) {
+        log("登录失败：" + (err.message || String(err)));
+      }
+    });
+
+    document.getElementById("btn-signout").addEventListener("click", async () => {
+      try {
+        const { error } = await supabase.auth.signOut();
+        if (error) throw error;
+        log("已退出登录。");
+      } catch (err) {
+        log("退出失败：" + (err.message || String(err)));
+      }
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", async () => {
+      try {
+        const email = emailVal();
+        if (!email) throw new Error("请填写有效的邮箱地址。");
+        const { error } = await resetClient.auth.resetPasswordForEmail(email, {
+          redirectTo: PASSWORD_RESET_REDIRECT,
+        });
+        if (error) throw error;
+        log("重置邮件已请求，redirectTo=" + PASSWORD_RESET_REDIRECT);
+      } catch (err) {
+        log("发送重置邮件失败：" + (err.message || String(err)));
+      }
+    });
+  </script>
+</body>
+</html>
